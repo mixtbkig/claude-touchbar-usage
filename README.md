@@ -34,7 +34,7 @@
 ```bash
 git clone https://github.com/mixtbkig/claude-touchbar-usage.git
 cd claude-touchbar-usage
-./install.sh
+bash install.sh
 ```
 
 脚本会被装到 `~/.claude-touchbar/`，并试运行一次。
