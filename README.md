@@ -27,9 +27,9 @@ Touch Bar 小部件再读这个文件显示出来。
 
 1. 带 Touch Bar 的 MacBook Pro。
 2. 用 Claude Pro 或 Max 订阅账号登录的 Claude Code（终端里的 `claude`）。
-3. 下面两个 Touch Bar 工具任选其一：
-   - [BetterTouchTool](https://folivora.ai/)（付费，有试用，维护活跃，推荐）
-   - [MTMR](https://github.com/Toxblh/MTMR)（免费开源）
+3. 显示端任选其一：
+   - **自带的原生小 App（推荐）**：不用装第三方软件，只需要 Command Line Tools（`xcode-select --install`）来编译。
+   - 或者 [BetterTouchTool](https://folivora.ai/) / [MTMR](https://github.com/Toxblh/MTMR) 的脚本小部件。
 
 ## 安装
 
@@ -49,6 +49,21 @@ bash install.sh
 
 装好后，打开 Claude Code 随便发一句话，Claude Code 底部会出现用量，Touch Bar 也就有数据了。
 已经开着的 Claude Code 会话需要重开一次才会读到新配置。
+
+### 显示端：原生 App（推荐）
+
+```bash
+bash app/build.sh
+```
+
+它会编译 `ClaudeUsageBar.app`、装到 `~/Applications`、启动，并设置开机自动启动。
+
+- Touch Bar 右侧（Control Strip）会常驻一个 Claude 像素小人和 `23·18`：前一个是 5 小时用量，后一个是本周用量，颜色随用量变化（绿 / 黄 / 红）。
+- 点一下展开详情：两项百分比、重置时间、多久前更新，以及「退出」按钮。
+- 小人会眨眼；收到新数据时会走几步。
+- 只读本地的用量文件，不联网、不碰登录和钥匙串。
+- 常驻 Control Strip 用到了 macOS 的私有接口（Pock、MTMR 也用同样的接口），系统大版本更新后有可能失效。
+- 不想开机自启：`bash app/build.sh --no-login`；卸载：`bash app/build.sh --uninstall`。
 
 ### 方案 A：BetterTouchTool
 
