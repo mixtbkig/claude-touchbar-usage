@@ -68,7 +68,7 @@ check "invalid json untouched" "$(cat "$S")" "{oops"
 rm -rf "$HOME/.claude"; mkdir -p "$HOME/.claude"; rm -rf "$D"; bash "$ROOT/install.sh" >/dev/null
 cat > "$SHIM/claude" <<'S'
 #!/bin/bash
-[ "$1 $2" = "-p /usage" ] || exit 9
+[ "$1 $2 $3" = "-p /usage --no-session-persistence" ] || exit 9
 printf 'Current session: 34%% used · resets 11pm (Asia/Shanghai)\nCurrent week (all models): 91%% used · resets Dec 2 at 12pm (Asia/Shanghai)\n'
 S
 chmod +x "$SHIM/claude"

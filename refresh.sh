@@ -12,7 +12,7 @@ command -v claude >/dev/null || { echo "claude not found" >&2; exit 1; }
 mkdir -p "$CACHE_DIR" "$DIR/probe"
 cd "$DIR/probe"   # fixed, empty working folder for the CLI
 
-OUT="$(claude -p "/usage" 2>&1)"
+OUT="$(claude -p "/usage" --no-session-persistence 2>&1)"
 USAGE="$(osascript -l JavaScript "$LIB" parseusage "$OUT" "$(( $(date +%s) * 1000 ))")"
 if [ -z "$USAGE" ]; then
   printf '%s\n' "$OUT" | head -c 500 > "$CACHE_DIR/refresh_error"
