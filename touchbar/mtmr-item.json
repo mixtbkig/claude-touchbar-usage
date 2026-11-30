@@ -1,0 +1,8 @@
+{
+  "type": "shellScriptTitledButton",
+  "source": { "inline": "__SCRIPT__ short" },
+  "refreshInterval": 60,
+  "width": 210,
+  "align": "right",
+  "bordered": false
+}
