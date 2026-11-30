@@ -64,6 +64,21 @@ rm -rf "$D"; printf '{oops' > "$S"
 bash "$ROOT/install.sh" | grep -q "不是合法的 JSON" && echo "ok   invalid json warned" || { echo "FAIL invalid json"; fail=1; }
 check "invalid json untouched" "$(cat "$S")" "{oops"
 
+# refresh.sh: ask the (fake) Claude Code CLI for /usage
+rm -rf "$HOME/.claude"; mkdir -p "$HOME/.claude"; rm -rf "$D"; bash "$ROOT/install.sh" >/dev/null
+cat > "$SHIM/claude" <<'S'
+#!/bin/bash
+[ "$1 $2" = "-p /usage" ] || exit 9
+printf 'Current session: 34%% used · resets 11pm (Asia/Shanghai)\nCurrent week (all models): 91%% used · resets Dec 2 at 12pm (Asia/Shanghai)\n'
+S
+chmod +x "$SHIM/claude"
+"$D/refresh.sh" >/dev/null && echo "ok   refresh ran" || { echo "FAIL refresh"; fail=1; }
+check "after refresh" "$("$BAR")" "🔴 5h 34% · 周 91%"
+printf '#!/bin/bash\necho "Not logged in"\n' > "$SHIM/claude"
+"$D/refresh.sh" 2>/dev/null && { echo "FAIL refresh should fail"; fail=1; } || echo "ok   refresh fails cleanly"
+check "data kept after failed refresh" "$("$BAR")" "🔴 5h 34% · 周 91%"
+rm -f "$SHIM/claude"
+
 # uninstall restores the previous command
 printf '{"statusLine":{"type":"command","command":"echo OLD"}}' > "$S"; rm -rf "$D"
 bash "$ROOT/install.sh" >/dev/null; bash "$ROOT/uninstall.sh" >/dev/null

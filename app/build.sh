@@ -19,6 +19,9 @@ if [ "${1:-}" = "--uninstall" ]; then
   exit 0
 fi
 
+# The app runs ~/.claude-touchbar/refresh.sh; make sure the helper scripts are there.
+bash "$HERE/../install.sh" >/dev/null
+
 command -v swiftc >/dev/null || { echo "缺少 swiftc，请先运行：xcode-select --install"; exit 1; }
 
 BUILD="$(mktemp -d)"

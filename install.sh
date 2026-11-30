@@ -8,9 +8,9 @@ SETTINGS="${CLAUDE_SETTINGS_FILE:-$HOME/.claude/settings.json}"
 js() { osascript -l JavaScript "$DEST/lib/usage.js" "$@"; }
 
 mkdir -p "$DEST/lib"
-cp "$SRC/claude-usage-bar.sh" "$SRC/statusline.sh" "$DEST/"
+cp "$SRC/claude-usage-bar.sh" "$SRC/statusline.sh" "$SRC/refresh.sh" "$DEST/"
 cp "$SRC/lib/usage.js" "$DEST/lib/"
-chmod +x "$DEST/claude-usage-bar.sh" "$DEST/statusline.sh"
+chmod +x "$DEST/claude-usage-bar.sh" "$DEST/statusline.sh" "$DEST/refresh.sh"
 rm -f "$DEST/token"   # left over from an older version; no longer used
 echo "已安装到 $DEST"
 

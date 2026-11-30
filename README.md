@@ -19,8 +19,10 @@ Touch Bar 小部件再读这个文件显示出来。
   （[官方规定](https://code.claude.com/docs/en/legal-and-compliance)：订阅账号的登录令牌不能拿到其他工具里使用。）
 - **不影响登录**：不碰钥匙串，不会弹密码框，也不会把 Claude 客户端或 Claude Code 踢下线。
 - **不花额度**：不发任何额外请求。
-- **限制**：数据只在你用 Claude Code 时更新。不用的时候，Touch Bar 显示最后一次的数值；
-  如果某个窗口的重置时间已经过了，会自动显示为 0%。
+- **只用客户端也能更新**：原生 App 每 5 分钟在后台运行一次官方的 `claude -p "/usage"`
+  （和 Claude Code 里的 `/usage` 同一份数据，不调用模型、不花额度），所以你只用桌面客户端或网页时，
+  数字也会跟着走。需要终端里的 Claude Code 保持登录。
+- 用 Claude Code 时，每次回复后立刻更新（约 10 秒内反映到 Touch Bar）；某个窗口的重置时间过了会自动显示为 0%。
 - **只用 macOS 自带工具**（`osascript -l JavaScript`），不需要装 Python 或 Node。
 
 ## 前提
@@ -61,6 +63,7 @@ bash app/build.sh
 - Touch Bar 右侧（Control Strip）会常驻一个 Claude 像素小人和 `23·18`：前一个是 5 小时用量，后一个是本周用量，颜色随用量变化（绿 / 黄 / 红）。
 - 点一下展开详情：两项百分比、重置时间、多久前更新，以及「退出」按钮。
 - 小人会眨眼；收到新数据时会走几步。
+- 每 5 分钟用 `claude -p "/usage"` 刷新一次（不花额度），点开详情时也会刷新。
 - 只读本地的用量文件，不联网、不碰登录和钥匙串。
 - 常驻 Control Strip 用到了 macOS 的私有接口（Pock、MTMR 也用同样的接口），系统大版本更新后有可能失效。
 - 不想开机自启：`bash app/build.sh --no-login`；卸载：`bash app/build.sh --uninstall`。

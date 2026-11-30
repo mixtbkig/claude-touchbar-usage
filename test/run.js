@@ -19,6 +19,14 @@ const cases = [
   [["format", JSON.stringify({ five_hour: { utilization: 95 }, seven_day: null }), "short", now], "🔴 5h 95% · 周 --"],
   [["format", "not json", "short", now], "Claude ⚠️ 数据解析失败"],
   [["format", JSON.stringify({ type: "error", error: { type: "authentication_error", message: "bad" } }), "short", now], "Claude ⚠️ bad"],
+  // `claude -p "/usage"` text (now = Mon 2026-11-30 18:00 Beijing)
+  [["parseusage", "Current session: 34% used · resets Dec 1 at 12:40am (Asia/Shanghai)\nCurrent week (all models): 20% used · resets Dec 2 at 12pm (Asia/Shanghai)\n\nLast 24h ...\nCurrent week (Opus): 3% used · resets Dec 2 at 12pm", now],
+    '{"five_hour":{"utilization":34,"resets_at":"2026-11-30T16:40:00.000Z"},"seven_day":{"utilization":20,"resets_at":"2026-12-02T04:00:00.000Z"}}'],
+  [["parseusage", "Current session: 5% used · resets 9pm (Asia/Shanghai)", now], '{"five_hour":{"utilization":5,"resets_at":"2026-11-30T13:00:00.000Z"},"seven_day":null}'],
+  [["parseusage", "Current session: 5% used · resets 3pm", now], '{"five_hour":{"utilization":5,"resets_at":"2026-12-01T07:00:00.000Z"},"seven_day":null}'],
+  [["parseusage", "Current week: 99% used · resets Jan 3 at 9am", now], '{"five_hour":null,"seven_day":{"utilization":99,"resets_at":"2027-01-03T01:00:00.000Z"}}'],
+  [["parseusage", "Current session: 12% used", now], '{"five_hour":{"utilization":12,"resets_at":null},"seven_day":null}'],
+  [["parseusage", "Not logged in · Please run /login", now], ""],
   // a window whose reset time has passed shows 0%
   [["format", JSON.stringify({ five_hour: { utilization: 90, resets_at: "2026-11-30T09:00:00Z" }, seven_day: { utilization: 40, resets_at: "2026-12-03T01:00:00Z" } }), "short", now], "🟢 5h 0% · 周 40%"],
   [["statusline", JSON.stringify({ model: {}, rate_limits: { five_hour: { used_percentage: 23.5, resets_at: 1796036400 }, seven_day: { used_percentage: 41.2, resets_at: 1796263200 } } })],

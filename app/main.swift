@@ -3,9 +3,12 @@
 // Puts a Claude pixel mascot and your 5-hour / weekly usage in the Touch Bar's
 // Control Strip (always visible, in every app). Tap it for details and reset times.
 //
-// Data: ~/Library/Caches/claude-usage-bar/usage.json, written by statusline.sh
-// from Claude Code's own status line data. This app only reads that file: no
-// network, no tokens, no Keychain.
+// Data: ~/Library/Caches/claude-usage-bar/usage.json, written by
+//  - statusline.sh, from Claude Code's status line after every reply, and
+//  - refresh.sh, which this app runs every 5 minutes: it asks the official
+//    Claude Code CLI (`claude -p "/usage"`, no model call, no cost) so the numbers
+//    stay current while you only use the desktop app or the web.
+// The app never touches tokens or the Keychain itself.
 //
 // Showing an item in the Control Strip needs two private macOS calls (the same
 // ones Pock / MTMR use): NSTouchBarItem.addSystemTrayItem and
@@ -188,6 +191,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     }()
 
     var usage: Usage?
+    var refreshing = false
+    var lastRefresh = Date.distantPast
+    static let refreshScript = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".claude-touchbar/refresh.sh").path
     var tick = 0
     var walkUntil = Date.distantPast
     var lastUpdated: Date?
@@ -208,7 +215,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         render()
         ControlStrip.add(trayItem)
 
-        // Re-read the file every 10 s; animate at 2 fps.
+        refreshFromCLI()
+        // Ask Claude Code every 5 min; re-read the file every 10 s; animate at 2 fps.
+        Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshFromCLI() }
+        }
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }
         }
@@ -231,6 +242,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             if lastUpdated != nil { walkUntil = Date().addingTimeInterval(4) } // happy walk on new data
             lastUpdated = u
         }
+    }
+
+    /// Runs refresh.sh (`claude -p "/usage"`) in the background, then reloads.
+    func refreshFromCLI() {
+        guard !refreshing, FileManager.default.isExecutableFile(atPath: Self.refreshScript) else { return }
+        refreshing = true
+        lastRefresh = Date()
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [Self.refreshScript]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        p.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.refreshing = false
+                    self?.reload()
+                    self?.render()
+                }
+            }
+        }
+        do { try p.run() } catch { refreshing = false }
     }
 
     func render() {
@@ -274,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     }
 
     @objc func showDetails() {
+        if Date().timeIntervalSince(lastRefresh) > 30 { refreshFromCLI() }
         reload()
         render()
         ControlStrip.present(detailBar, trayID: .tray)
