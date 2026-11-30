@@ -1,38 +1,32 @@
 # claude-touchbar-usage
 
-在 MacBook 的 Touch Bar 上显示 Claude 订阅的 **5 小时窗口用量** 和 **每周用量**，效果像这样：
+在 MacBook 的 Touch Bar 上显示 Claude 订阅的 **5 小时窗口用量** 和 **每周用量**：
 
 ```
-🟡 5h 42% · 周 78%
+🟡 5h 24% · 周 71%
 ```
 
 圆点颜色取两者中较高的一项：🟢 低于 70%，🟡 70% 到 89%，🔴 90% 及以上。
 
 ## 原理
 
-- **令牌**：用 Claude Code 自带的 `claude setup-token` 生成一个长期令牌（约一年有效），保存在本机
-  `~/.claude-touchbar/token`（权限 600，只有你能读）。它是一个独立的令牌：
-  **按设计和客户端、Claude Code 的登录互不影响**，也不需要读钥匙串，不会弹密码框。
-- **数据**：这个令牌没有权限调用户用量接口，所以脚本每 5 分钟用它发一条最小的消息
-  （Haiku 模型，内容一个点，最多回 1 个 token），然后从响应头里读出官方给的
-  5 小时和每周用量百分比、重置时间（`anthropic-ratelimit-unified-5h/7d-*`）。
-  每次消耗只有十来个 token，一天约 288 次，对额度的影响可以忽略。
-- **备用**：没保存令牌时，会退回读取 Claude Code 存在钥匙串里的登录，请求 `/usage` 背后的接口。
-  如果你同时用客户端和 Claude Code、互相会踢下线，这条路就不稳定，建议用令牌。
-- **显示**：一个 shell 脚本输出一行文字，交给 BetterTouchTool 或 MTMR 的“脚本小部件”定时刷新。
-  只用 macOS 自带工具（`curl`、`osascript -l JavaScript`），不需要装 Python 或 Node。
-- **安全**：令牌经 stdin 交给 curl，不会出现在进程列表里；仓库里不含任何个人信息。
-  令牌只授予“发消息”的权限，泄露的话别人能用你的额度，所以别发给别人；
-  不用了删掉 `~/.claude-touchbar/token` 即可。
-- **缓存**：结果缓存 5 分钟（`~/Library/Caches/claude-usage-bar/`），Touch Bar 每分钟刷一次也只读缓存。
-  请求失败时显示上次的数值，并在末尾加“·旧”。
+数据来自 Claude Code 官方的 [状态栏（status line）功能](https://code.claude.com/docs/en/statusline)。
+Pro / Max 用户每次收到 Claude 的回复后，Claude Code 都会把当前的 5 小时和每周用量百分比、重置时间
+（`rate_limits` 字段）交给你配置的状态栏脚本。本工具的 `statusline.sh` 把这份数据存到本地文件，
+Touch Bar 小部件再读这个文件显示出来。
 
-注意：响应头里的用量字段和 `/usage` 接口都不是公开文档，以后可能改动。
+- **合规**：不读取、不保存任何登录令牌，也不自己请求 Anthropic 的接口，只用 Claude Code 主动交给状态栏的数据。
+  （[官方规定](https://code.claude.com/docs/en/legal-and-compliance)：订阅账号的登录令牌不能拿到其他工具里使用。）
+- **不影响登录**：不碰钥匙串，不会弹密码框，也不会把 Claude 客户端或 Claude Code 踢下线。
+- **不花额度**：不发任何额外请求。
+- **限制**：数据只在你用 Claude Code 时更新。不用的时候，Touch Bar 显示最后一次的数值；
+  如果某个窗口的重置时间已经过了，会自动显示为 0%。
+- **只用 macOS 自带工具**（`osascript -l JavaScript`），不需要装 Python 或 Node。
 
 ## 前提
 
 1. 带 Touch Bar 的 MacBook Pro。
-2. 装了 Claude Code（只用来运行一次 `claude setup-token`），订阅是 Pro 或 Max。
+2. 用 Claude Pro 或 Max 订阅账号登录的 Claude Code（终端里的 `claude`）。
 3. 下面两个 Touch Bar 工具任选其一：
    - [BetterTouchTool](https://folivora.ai/)（付费，有试用，维护活跃，推荐）
    - [MTMR](https://github.com/Toxblh/MTMR)（免费开源）
@@ -45,11 +39,16 @@ cd claude-touchbar-usage
 bash install.sh
 ```
 
-安装脚本会提示你：另开一个终端窗口运行 `claude setup-token`，在浏览器里授权，
-把终端打印出来的 `sk-ant-oat01-…` 令牌粘贴回来。之后会试运行一次，
-看到 `🟢 5h 12% · 周 55%` 这样的输出就说明数据通了。
+安装脚本会：
 
-以后想换令牌，直接改 `~/.claude-touchbar/token` 文件，或者删掉它再运行一次 `bash install.sh`。
+1. 把脚本复制到 `~/.claude-touchbar/`。
+2. 在 `~/.claude/settings.json` 里把 Claude Code 的状态栏指向 `~/.claude-touchbar/statusline.sh`。
+   原文件会备份为 `settings.json.bak-touchbar`。如果你原来已经配置过状态栏，
+   原来的命令会被保留并照常显示，本工具只是在中间顺手把用量存下来。
+3. 打印 Touch Bar 小部件的配置。
+
+装好后，打开 Claude Code 随便发一句话，Claude Code 底部会出现用量，Touch Bar 也就有数据了。
+已经开着的 Claude Code 会话需要重开一次才会读到新配置。
 
 ### 方案 A：BetterTouchTool
 
@@ -59,10 +58,7 @@ bash install.sh
    - Launch Path：`/bin/bash`
    - Parameters：`-c`
    - Script：`~/.claude-touchbar/claude-usage-bar.sh short`
-   - Execute periodically every：`60` 秒
-4. 可选：给这个小部件加一个点击动作 **Execute Terminal Command (Async, non-blocking)**，
-   填 `~/.claude-touchbar/claude-usage-bar.sh short --refresh`，点一下立即刷新。
-
+   - Execute periodically every：`30` 秒
 
 ### 方案 B：MTMR
 
@@ -77,52 +73,43 @@ bash install.sh
 
 | 参数 | 输出示例 | 说明 |
 |---|---|---|
-| `short`（默认） | `🟡 5h 42% · 周 78%` | 适合 Touch Bar |
-| `long` | `🟢 5h 42% ↻20:30  🟡 周 78% ↻周四 09:00` | 带重置时间，较宽 |
-| `5h` | `🟢 5h 42% ↻20:30` | 只看 5 小时窗口 |
-| `7d` | `🟡 7d 78% ↻周四 09:00` | 只看本周 |
-| `doctor` | 检查令牌、请求结果、接口返回 | 出问题时先跑这个，不会显示完整令牌 |
+| `short`（默认） | `🟡 5h 24% · 周 71%` | 适合 Touch Bar |
+| `long` | `🟢 5h 24% ↻20:30  🟡 周 71% ↻周四 09:00` | 带重置时间，较宽 |
+| `5h` | `🟢 5h 24% ↻20:30` | 只看 5 小时窗口 |
+| `7d` | `🟡 7d 71% ↻周四 09:00` | 只看本周 |
 | `json` | `{"five_hour":{...},"seven_day":{...}}` | 给其他工具用 |
+| `doctor` | 检查状态栏是否接入、数据多久前更新 | 出问题时先跑这个 |
 
-加 `--refresh` 跳过缓存，立即请求接口。也可以做两个小部件，一个 `5h`、一个 `7d`，分开显示。
+也可以做两个小部件，一个 `5h`、一个 `7d`，分开显示。
 
+## 常见问题
 
-## 常见提示
-
-出问题先跑自检，它会显示令牌是否保存、请求结果和接口返回的内容：
+先跑自检：
 
 ```bash
 ~/.claude-touchbar/claude-usage-bar.sh doctor
 ```
 
-| Touch Bar 上显示 | 原因和处理 |
+| 现象 | 原因和处理 |
 |---|---|
-| `Claude ⚠️ 未设置令牌…` | 还没保存令牌，按上面「安装」重新运行 `bash install.sh`。 |
-| `Claude ⚠️ 令牌无效 (401)…` | 令牌被撤销或复制错了。重新运行 `claude setup-token`，把新令牌写进 `~/.claude-touchbar/token`。 |
-| `Claude ⚠️ 出错 (NOHEADERS)…` | 请求成功但响应里没有用量字段，可能接口改了，欢迎提 issue。 |
-| `Claude ⚠️ 出错 (400/404)…` | 可能是模型名变了。可设置 `CLAUDE_USAGE_MODEL` 换一个模型名再试。 |
-| 数字后面带 `·旧` | 这次请求失败（断网等），显示的是上一次成功的数据。 |
-| `Claude ⚠️ 网络不通` | 连不上 api.anthropic.com，检查网络或代理。 |
-
-### 可调的环境变量
-
-- `CLAUDE_USAGE_TTL`：缓存秒数，默认 300。
-- `CLAUDE_USAGE_MODEL`：发探测消息用的模型，默认 `claude-haiku-4-5`。
-- `CLAUDE_USAGE_TOKEN`：直接指定令牌，不读文件。
+| Touch Bar 显示 `Claude ⏳ 用一次 Claude Code 后显示` | 还没收到数据。打开 Claude Code 发一句话；已开着的会话要重开。 |
+| 发了消息还是没数据 | 状态栏的用量只对 Pro / Max 订阅登录提供，用 API Key 登录时没有。也确认 `doctor` 显示“已接入”。 |
+| 数字很久不变 | 只有用 Claude Code 时才更新，这是正常的。`doctor` 会显示上次更新是几分钟前。 |
+| 想换回原来的状态栏 | 运行 `bash uninstall.sh`，会恢复原来的状态栏命令并删除本工具。 |
 
 ## 开发和测试
 
-不需要 Mac 也能跑测试（用 Node 代替 osascript，用假的 curl / security）：
+不需要 Mac 也能跑测试（用 Node 代替 osascript）：
 
 ```bash
-node test/run.js     # 解析和格式化
-bash test/e2e.sh     # 整个脚本的流程：钥匙串、缓存、失败回退
+node test/run.js     # 解析、格式化、settings.json 读写
+bash test/e2e.sh     # 安装、状态栏写入、Touch Bar 读取、卸载的完整流程
 ```
 
 ## 卸载
 
-删掉 Touch Bar 工具里的小部件，然后：
-
 ```bash
-rm -rf ~/.claude-touchbar ~/Library/Caches/claude-usage-bar   # 含保存的令牌
+bash uninstall.sh
 ```
+
+然后删掉 Touch Bar 工具里的小部件。

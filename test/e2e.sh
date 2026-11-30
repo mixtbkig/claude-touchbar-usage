@@ -1,95 +1,74 @@
 #!/bin/bash
-# End-to-end test of claude-usage-bar.sh on Linux/CI, with shims standing in for
-# the macOS tools (osascript -> node, security, curl, BSD stat). Needs bash + node.
+# End-to-end test on Linux/CI: install into a fake HOME, feed statusline.sh the
+# JSON Claude Code would send, check what the Touch Bar script prints.
+# Shims stand in for macOS tools (osascript -> node, BSD stat). Needs bash + node.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 SHIM="$T/bin"; mkdir -p "$SHIM"
 export HOME="$T/home"; mkdir -p "$HOME"
-export CLAUDE_USAGE_CACHE_DIR="$T/cache"
-unset CLAUDE_USAGE_TOKEN CLAUDE_USAGE_TOKEN_FILE
+unset CLAUDE_USAGE_CACHE_DIR CLAUDE_SETTINGS_FILE CLAUDE_TOUCHBAR_DIR
 
 cat > "$SHIM/osascript" <<'S'
 #!/bin/bash
 shift 2; lib="$1"; shift
 node -e 'const m=require(process.argv[1]); console.log(m.run(process.argv.slice(2)))' "$lib" "$@"
 S
-cat > "$SHIM/security" <<'S'
-#!/bin/bash
-echo "security $*" >> "$FAKE_DIR/security.log"
-[ -f "$FAKE_CREDS" ] && cat "$FAKE_CREDS" || exit 44
-S
-cat > "$SHIM/curl" <<'S'
-#!/bin/bash
-# Serves $FAKE_DIR/<name>.{code,body,headers}; records stdin + args.
-stdin="$(cat)"; args="$*"
-out=""; hdr=""; url=""
-while [ $# -gt 0 ]; do
-  case "$1" in -o) out="$2" ;; -D) hdr="$2" ;; esac; url="$1"; shift
-done
-case "$url" in */v1/messages) n=msg ;; */api/oauth/usage) n=oauth ;; *) n=unknown ;; esac
-printf '%s' "$stdin" > "$FAKE_DIR/$n.stdin"; echo "$args" > "$FAKE_DIR/$n.args"
-echo x >> "$FAKE_DIR/$n.calls"
-[ -n "$hdr" ] && cat "$FAKE_DIR/$n.headers" > "$hdr" 2>/dev/null
-cat "$FAKE_DIR/$n.body" > "$out" 2>/dev/null; cat "$FAKE_DIR/$n.code" 2>/dev/null || printf 000
-S
 cat > "$SHIM/stat" <<'S'
 #!/bin/bash
 [ "$1" = "-f" ] && exec /usr/bin/stat -c %Y "$3"; exec /usr/bin/stat "$@"
 S
+for t in security curl; do printf '#!/bin/bash\necho "%s $*" >> "$HOME/forbidden.log"; exit 1\n' "$t" > "$SHIM/$t"; done
 chmod +x "$SHIM"/*
-export PATH="$SHIM:$PATH" FAKE_CREDS="$T/creds" FAKE_DIR="$T/fake"
-respond() { printf '%s' "$2" > "$FAKE_DIR/$1.code"; printf '%s' "$3" > "$FAKE_DIR/$1.body"; printf '%b' "${4:-}" > "$FAKE_DIR/$1.headers"; }
-reset() { rm -rf "$CLAUDE_USAGE_CACHE_DIR" "$FAKE_DIR"; mkdir -p "$FAKE_DIR"; }
+export PATH="$SHIM:$PATH"
 
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1 -> $2"; else echo "FAIL $1: got [$2] want [$3]"; fail=1; fi; }
-far=$(( ($(date +%s) + 3600) * 1000 ))
-USAGE='{"five_hour":{"utilization":12.0,"resets_at":null},"seven_day":{"utilization":55.2,"resets_at":null}}'
-HDRS='HTTP/2 200\r\nanthropic-ratelimit-unified-status: allowed\r\nanthropic-ratelimit-unified-5h-utilization: 0.8\r\nanthropic-ratelimit-unified-5h-reset: 4102444800\r\nanthropic-ratelimit-unified-7d-utilization: 0.034\r\nanthropic-ratelimit-unified-7d-reset: 4102444800\r\n\r\n'
-BAR="$ROOT/claude-usage-bar.sh"
+D="$HOME/.claude-touchbar"; S="$HOME/.claude/settings.json"; BAR="$D/claude-usage-bar.sh"
+future=$(( $(date +%s) + 7200 )); future2=$(( $(date +%s) + 86400 * 3 )); past=$(( $(date +%s) - 60 ))
+SL_JSON="{\"model\":{\"display_name\":\"Opus\"},\"rate_limits\":{\"five_hour\":{\"used_percentage\":23.5,\"resets_at\":$future},\"seven_day\":{\"used_percentage\":71,\"resets_at\":$future2}}}"
 
-# ---- setup-token source --------------------------------------------------
-reset
-mkdir -p "$HOME/.claude-touchbar"; printf ' sk-ant-oat01-LONGLIVED \n' > "$HOME/.claude-touchbar/token"
-respond msg 200 '{"type":"message"}' "$HDRS"
-check "token ok" "$("$BAR")" "🟡 5h 80% · 周 3%"
-check "token via stdin" "$(cat "$FAKE_DIR/msg.stdin")" "Authorization: Bearer sk-ant-oat01-LONGLIVED"
-grep -q LONGLIVED "$FAKE_DIR/msg.args" && { echo "FAIL token in argv"; fail=1; } || echo "ok   token not in argv"
-grep -q '"max_tokens":1' "$FAKE_DIR/msg.args" && echo "ok   max_tokens 1" || { echo "FAIL body"; fail=1; }
-grep -q 'claude-haiku-4-5' "$FAKE_DIR/msg.args" && echo "ok   haiku" || { echo "FAIL model"; fail=1; }
-[ -f "$FAKE_DIR/security.log" ] && { echo "FAIL keychain touched"; fail=1; } || echo "ok   no keychain access"
-"$BAR" >/dev/null; "$BAR" 5h >/dev/null
-check "cached (one call)" "$(wc -l < "$FAKE_DIR/msg.calls" | tr -d ' ')" "1"
+# fresh install, no settings.json yet
+bash "$ROOT/install.sh" >/dev/null
+check "settings created" "$(node -e 'console.log(require(process.argv[1]).statusLine.command)' "$S")" "$D/statusline.sh"
+check "before any session" "$("$BAR")" "Claude ⏳ 用一次 Claude Code 后显示"
 
-# over the limit: 429 still carries headers -> show them
-reset; respond msg 429 '{"type":"error"}' "$HDRS"
-check "429 with headers" "$("$BAR")" "🟡 5h 80% · 周 3%"
+# Claude Code calls the status line
+out="$(printf '%s' "$SL_JSON" | "$D/statusline.sh")"
+case "$out" in "🟢 5h 24% ↻"*"🟡 周 71% ↻"*) echo "ok   statusline output -> $out" ;; *) echo "FAIL statusline output [$out]"; fail=1 ;; esac
+check "touch bar short" "$("$BAR")" "🟡 5h 24% · 周 71%"
+check "touch bar 7d" "$("$BAR" 7d | cut -d' ' -f1-3)" "🟡 7d 71%"
 
-respond msg 401 '{"type":"error","error":{"message":"invalid"}}' 'HTTP/2 401\r\n\r\n'
-check "stale on 401" "$("$BAR" --refresh)" "🟡 5h 80% · 周 3% ·旧"
-rm -rf "$CLAUDE_USAGE_CACHE_DIR"
-check "401 no cache" "$("$BAR")" "Claude ⚠️ 令牌无效 (401)，运行 doctor 查看"
-"$BAR" doctor | grep -q '返回内容: {"type":"error"' && echo "ok   doctor shows error" || { echo "FAIL doctor err"; fail=1; }
+# a session without rate_limits (e.g. API key) must not wipe the saved numbers
+printf '{"model":{}}' | "$D/statusline.sh" >/dev/null
+check "kept without rate_limits" "$("$BAR")" "🟡 5h 24% · 周 71%"
 
-reset; respond msg 200 '{}' 'HTTP/2 200\r\n\r\n'
-check "200 without headers" "$("$BAR")" "Claude ⚠️ 出错 (NOHEADERS)，运行 doctor 查看"
+# 5-hour window reset since last update -> 0%
+printf '%s' "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":90,\"resets_at\":$past},\"seven_day\":{\"used_percentage\":71,\"resets_at\":$future2}}}" | "$D/statusline.sh" >/dev/null
+check "reset window shows 0" "$("$BAR")" "🟡 5h 0% · 周 71%"
+"$BAR" doctor | grep -q "已接入" && echo "ok   doctor" || { echo "FAIL doctor"; "$BAR" doctor; fail=1; }
 
-reset; respond msg 200 '{}' "$HDRS"
-"$BAR" doctor | grep -q "用量: 🟢 5h 80%\|用量: 🟡 5h 80%" && echo "ok   doctor token" || { echo "FAIL doctor token"; "$BAR" doctor; fail=1; }
-check "env token" "$(CLAUDE_USAGE_TOKEN=envtok "$BAR" --refresh)" "🟡 5h 80% · 周 3%"
-check "env token used" "$(cat "$FAKE_DIR/msg.stdin")" "Authorization: Bearer envtok"
-rm -f "$HOME/.claude-touchbar/token"
+# reinstall over an existing custom status line: keep it and chain to it
+rm -rf "$D" "$HOME/.claude"; mkdir -p "$HOME/.claude"
+printf '{\n  "model": "opus",\n  "statusLine": {"type": "command", "command": "cat >/dev/null; echo MY-LINE", "padding": 1}\n}\n' > "$S"
+bash "$ROOT/install.sh" >/dev/null
+check "backup made" "$(grep -c MY-LINE "$S.bak-touchbar")" "1"
+check "other settings kept" "$(node -e 'const s=require(process.argv[1]);console.log(s.model, s.statusLine.padding)' "$S")" "opus 1"
+check "chained output" "$(printf '%s' "$SL_JSON" | "$D/statusline.sh")" "MY-LINE"
+check "still saved" "$("$BAR")" "🟡 5h 24% · 周 71%"
+bash "$ROOT/install.sh" >/dev/null
+check "idempotent chain" "$(cat "$D/previous-statusline")" "cat >/dev/null; echo MY-LINE"
 
-# ---- Claude Code login fallback --------------------------------------------
-reset
-check "nothing set up" "$("$BAR")" "Claude ⚠️ 未设置令牌，见 README 第一步"
-echo "{\"claudeAiOauth\":{\"accessToken\":\"tok\",\"expiresAt\":1}}" > "$FAKE_CREDS"
-check "expired" "$("$BAR")" "Claude ⏳ 登录已过期，建议改用长期令牌"
-echo "{\"claudeAiOauth\":{\"accessToken\":\"tok-123\",\"expiresAt\":$far}}" > "$FAKE_CREDS"
-respond oauth 200 "$USAGE"
-check "oauth ok" "$("$BAR")" "🟢 5h 12% · 周 55%"
-check "oauth token via stdin" "$(cat "$FAKE_DIR/oauth.stdin")" "Authorization: Bearer tok-123"
-grep -q 'User-Agent: claude-code/' "$FAKE_DIR/oauth.args" && echo "ok   UA header" || { echo "FAIL UA"; fail=1; }
+# broken settings.json is left alone
+rm -rf "$D"; printf '{oops' > "$S"
+bash "$ROOT/install.sh" | grep -q "不是合法的 JSON" && echo "ok   invalid json warned" || { echo "FAIL invalid json"; fail=1; }
+check "invalid json untouched" "$(cat "$S")" "{oops"
 
+# uninstall restores the previous command
+printf '{"statusLine":{"type":"command","command":"echo OLD"}}' > "$S"; rm -rf "$D"
+bash "$ROOT/install.sh" >/dev/null; bash "$ROOT/uninstall.sh" >/dev/null
+check "uninstall restores" "$(node -e 'console.log(require(process.argv[1]).statusLine.command)' "$S")" "echo OLD"
+[ -d "$D" ] && { echo "FAIL dir left"; fail=1; } || echo "ok   files removed"
+
+[ -f "$HOME/forbidden.log" ] && { echo "FAIL touched network/keychain: $(cat "$HOME/forbidden.log")"; fail=1; } || echo "ok   no network or keychain use"
 [ $fail = 0 ] && echo "all passed" || { echo "FAILED"; exit 1; }

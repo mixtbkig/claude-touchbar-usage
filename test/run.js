@@ -19,17 +19,28 @@ const cases = [
   [["format", JSON.stringify({ five_hour: { utilization: 95 }, seven_day: null }), "short", now], "🔴 5h 95% · 周 --"],
   [["format", "not json", "short", now], "Claude ⚠️ 数据解析失败"],
   [["format", JSON.stringify({ type: "error", error: { type: "authentication_error", message: "bad" } }), "short", now], "Claude ⚠️ bad"],
-  [["token", JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat01-x", expiresAt: now + 1000 } }), now], "sk-ant-oat01-x"],
-  [["token", JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat01-x", expiresAt: now - 1 } }), now], "EXPIRED"],
-  [["token", "", now], "NOTFOUND"],
-  [["token", "{}", now], "NOTFOUND"],
+  // a window whose reset time has passed shows 0%
+  [["format", JSON.stringify({ five_hour: { utilization: 90, resets_at: "2026-11-30T09:00:00Z" }, seven_day: { utilization: 40, resets_at: "2026-12-03T01:00:00Z" } }), "short", now], "🟢 5h 0% · 周 40%"],
+  [["statusline", JSON.stringify({ model: {}, rate_limits: { five_hour: { used_percentage: 23.5, resets_at: 1796036400 }, seven_day: { used_percentage: 41.2, resets_at: 1796263200 } } })],
+    '{"five_hour":{"utilization":23.5,"resets_at":"2026-11-30T11:00:00.000Z"},"seven_day":{"utilization":41.2,"resets_at":"2026-12-03T02:00:00.000Z"}}'],
+  [["statusline", JSON.stringify({ rate_limits: { seven_day: { used_percentage: 5 } } })], '{"five_hour":null,"seven_day":{"utilization":5,"resets_at":null}}'],
+  [["statusline", JSON.stringify({ model: {} })], ""],
+  [["statusline", "garbage"], ""],
+  [["getstatus", JSON.stringify({ statusLine: { type: "command", command: "~/x.sh" } })], "~/x.sh"],
+  [["getstatus", ""], ""],
+  [["getstatus", "{bad"], ""],
+  [["setstatus", "", "/a/statusline.sh"], JSON.stringify({ statusLine: { type: "command", command: "/a/statusline.sh" } }, null, 2)],
+  [["setstatus", JSON.stringify({ model: "opus", statusLine: { type: "command", command: "old", padding: 2 } }), "/a/s.sh"],
+    JSON.stringify({ model: "opus", statusLine: { type: "command", command: "/a/s.sh", padding: 2 } }, null, 2)],
+  [["setstatus", "{bad", "/a/s.sh"], ""],
+  [["unsetstatus", JSON.stringify({ model: "opus", statusLine: { command: "x" } })], JSON.stringify({ model: "opus" }, null, 2)],
 ];
 
 let failed = 0;
 for (const [args, want] of cases) {
   const got = run(args.map(String));
-  try { assert.strictEqual(got, want); console.log("ok  ", args[0], args[2], "->", got); }
-  catch { failed++; console.log("FAIL", args[0], args[2], "got", JSON.stringify(got), "want", JSON.stringify(want)); }
+  try { assert.strictEqual(got, want); console.log("ok  ", args[0], "->", String(got).slice(0, 60)); }
+  catch { failed++; console.log("FAIL", args[0], "got", JSON.stringify(got), "want", JSON.stringify(want)); }
 }
 const j = JSON.parse(run(["format", usage, "json", String(now)]));
 assert.strictEqual(j.five_hour.percent, 42);
