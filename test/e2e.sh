@@ -15,7 +15,13 @@ node -e 'const m=require(process.argv[1]); console.log(m.run(process.argv.slice(
 S
 cat > "$SHIM/security" <<'S'
 #!/bin/bash
-[ -f "$FAKE_CREDS" ] && cat "$FAKE_CREDS" || exit 44
+# FAKE_SVC: service name the creds live under; FAKE_HEX=1 returns them hex-encoded
+svc_name="${FAKE_SVC:-Claude Code-credentials}"
+if [ "$1" = dump-keychain ]; then
+  [ -f "$FAKE_CREDS" ] && echo "    \"svce\"<blob>=\"$svc_name\""; exit 0
+fi
+[ "$3" = "$svc_name" ] && [ -f "$FAKE_CREDS" ] || exit 44
+if [ "${FAKE_HEX:-0}" = 1 ]; then od -An -tx1 "$FAKE_CREDS" | tr -d ' \n'; else cat "$FAKE_CREDS"; fi
 S
 cat > "$SHIM/curl" <<'S'
 #!/bin/bash
@@ -61,6 +67,13 @@ FAKE_CODE=429 check "stale on 429" "$(FAKE_CODE=429 "$ROOT/claude-usage-bar.sh" 
 # no cache + 401
 rm -rf "$CLAUDE_USAGE_CACHE_DIR"
 check "401" "$(FAKE_CODE=401 "$ROOT/claude-usage-bar.sh")" "Claude ⏳ 令牌失效，打开 Claude Code 即可刷新"
+
+# creds under a suffixed service name, hex-encoded
+rm -rf "$CLAUDE_USAGE_CACHE_DIR"
+check "suffixed+hex" "$(FAKE_SVC="Claude Code-credentials-1a2b3c" FAKE_HEX=1 "$ROOT/claude-usage-bar.sh")" "🟢 5h 12% · 周 55%"
+check "suffixed token" "$(cat "$FAKE_LOG.stdin")" "Authorization: Bearer tok-123"
+FAKE_SVC=x "$ROOT/claude-usage-bar.sh" doctor | grep -q "读取凭证: 失败" && echo "ok   doctor reports missing" || { echo "FAIL doctor"; fail=1; }
+"$ROOT/claude-usage-bar.sh" doctor | grep -q "接口返回: HTTP 200" && echo "ok   doctor full" || { echo "FAIL doctor full"; fail=1; }
 
 # env token wins
 rm -f "$FAKE_CREDS"
