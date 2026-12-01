@@ -302,7 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             let mins = Int(-d.timeIntervalSinceNow / 60)
             updatedLabel.stringValue = mins < 1 ? "刚刚更新" : mins < 60 ? "\(mins) 分钟前更新" : "\(mins / 60) 小时前更新"
         } else {
-            updatedLabel.stringValue = "用一次 Claude Code 后显示"
+            updatedLabel.stringValue = "等待数据，点小人可刷新"
         }
     }
 

@@ -1,5 +1,8 @@
 #!/bin/bash
-# Remove claude-usage-bar and restore Claude Code's previous status line.
+# Remove everything: the Touch Bar app, its login item, the helper scripts,
+# and restore Claude Code's previous status line.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -f "$HERE/app/build.sh" ] && bash "$HERE/app/build.sh" --uninstall
 DEST="${CLAUDE_TOUCHBAR_DIR:-$HOME/.claude-touchbar}"
 SETTINGS="${CLAUDE_SETTINGS_FILE:-$HOME/.claude/settings.json}"
 js() { osascript -l JavaScript "$DEST/lib/usage.js" "$@"; }
@@ -14,4 +17,4 @@ if [ -f "$SETTINGS" ] && [ "$(js getstatus "$(cat "$SETTINGS")")" = "$DEST/statu
   fi
 fi
 rm -rf "$DEST" "$HOME/Library/Caches/claude-usage-bar"
-echo "已卸载。记得删掉 BetterTouchTool / MTMR 里的小部件。"
+echo "已卸载。如果用过 BetterTouchTool / MTMR 的小部件，记得在里面删掉。"

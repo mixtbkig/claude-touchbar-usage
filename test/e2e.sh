@@ -31,7 +31,7 @@ SL_JSON="{\"model\":{\"display_name\":\"Opus\"},\"rate_limits\":{\"five_hour\":{
 # fresh install, no settings.json yet
 bash "$ROOT/install.sh" >/dev/null
 check "settings created" "$(node -e 'console.log(require(process.argv[1]).statusLine.command)' "$S")" "$D/statusline.sh"
-check "before any session" "$("$BAR")" "Claude ⏳ 用一次 Claude Code 后显示"
+check "before any session" "$("$BAR")" "Claude ⏳ 等待数据"
 
 # Claude Code calls the status line
 out="$(printf '%s' "$SL_JSON" | "$D/statusline.sh")"

@@ -1,108 +1,80 @@
 # claude-touchbar-usage
 
-在 MacBook 的 Touch Bar 上显示 Claude 订阅的 **5 小时窗口用量** 和 **每周用量**：
+<img src="docs/mascot.png" width="96" align="right" alt="Claude 像素小人">
 
-```
-🟡 5h 24% · 周 71%
-```
+一个原生 macOS 小 App：在 MacBook 的 Touch Bar 上常驻显示 Claude 订阅的 **5 小时窗口用量** 和 **本周用量**，
+配一个会眨眼的 Claude 像素小人。不需要装任何第三方软件。
 
-圆点颜色取两者中较高的一项：🟢 低于 70%，🟡 70% 到 89%，🔴 90% 及以上。
+## 效果
 
-## 原理
+平时：Touch Bar 右侧的控制条里常驻小人和两个数字，**前一个是 5 小时用量，后一个是本周用量**（已用百分比），在任何 App 里都看得到。
 
-数据来自 Claude Code 官方的 [状态栏（status line）功能](https://code.claude.com/docs/en/statusline)。
-Pro / Max 用户每次收到 Claude 的回复后，Claude Code 都会把当前的 5 小时和每周用量百分比、重置时间
-（`rate_limits` 字段）交给你配置的状态栏脚本。本工具的 `statusline.sh` 把这份数据存到本地文件，
-Touch Bar 小部件再读这个文件显示出来。
+![收起状态](docs/touchbar-collapsed.png)
 
-- **合规**：不读取、不保存任何登录令牌，也不自己请求 Anthropic 的接口，只用 Claude Code 主动交给状态栏的数据。
-  （[官方规定](https://code.claude.com/docs/en/legal-and-compliance)：订阅账号的登录令牌不能拿到其他工具里使用。）
-- **不影响登录**：不碰钥匙串，不会弹密码框，也不会把 Claude 客户端或 Claude Code 踢下线。
-- **不花额度**：不发任何额外请求。
-- **只用客户端也能更新**：原生 App 每 5 分钟在后台运行一次官方的 `claude -p "/usage"`
-  （和 Claude Code 里的 `/usage` 同一份数据，不调用模型、不花额度），所以你只用桌面客户端或网页时，
-  数字也会跟着走。需要终端里的 Claude Code 保持登录。
-- 用 Claude Code 时，每次回复后立刻更新（约 10 秒内反映到 Touch Bar）；某个窗口的重置时间过了会自动显示为 0%。
-- **只用 macOS 自带工具**（`osascript -l JavaScript`），不需要装 Python 或 Node。
+点一下小人：展开整条详情，显示两项用量、重置时间（↻）、数据多久前更新，以及「退出」按钮。点左边的 ✕ 收起。
+
+![展开状态](docs/touchbar-expanded.png)
+
+（以上为示意图，实际以你的 Touch Bar 为准。）
+
+- **颜色**：数字按用量变色，🟢 低于 70%，🟡 70% 到 89%，🔴 90% 及以上。
+- **小人**：每隔几秒眨一次眼；收到新数据时会走几步。
+- **重置**：某个窗口的重置时间一过，那一项自动显示为 0%。
+
+## 数据从哪来、多久更新
+
+数据都来自官方 Claude Code（终端里的 `claude`），有两条路，写进同一个本地文件
+`~/Library/Caches/claude-usage-bar/usage.json`，App 每 10 秒读一次：
+
+| 来源 | 什么时候更新 | 说明 |
+|---|---|---|
+| 后台查询 `claude -p "/usage"` | App 每 5 分钟查一次，点开详情时也会查 | 和 Claude Code 里 `/usage` 是同一份数据，查的是整个账号的额度，所以**只用桌面客户端或网页时也会更新**。不调用模型，不花额度。 |
+| Claude Code 状态栏（[status line](https://code.claude.com/docs/en/statusline)） | 在 Claude Code 里每次收到回复后 | Claude Code 把用量交给状态栏脚本，几秒内反映到 Touch Bar。 |
+
+所以：在 Claude Code 里聊天时几乎实时；只用客户端或网页时，最多延迟 5 分钟。
+
+**合规与安全**：本工具不读取、不保存任何登录令牌，不碰钥匙串，也不自己请求 Anthropic 的接口，
+只使用官方 Claude Code 自己给出的数据（[官方规定](https://code.claude.com/docs/en/legal-and-compliance)：订阅账号的令牌不能拿到其他工具里使用）。
+不会把 Claude 客户端或 Claude Code 踢下线。
 
 ## 前提
 
 1. 带 Touch Bar 的 MacBook Pro。
-2. 用 Claude Pro 或 Max 订阅账号登录的 Claude Code（终端里的 `claude`）。
-3. 显示端任选其一：
-   - **自带的原生小 App（推荐）**：不用装第三方软件，只需要 Command Line Tools（`xcode-select --install`）来编译。
-   - 或者 [BetterTouchTool](https://folivora.ai/) / [MTMR](https://github.com/Toxblh/MTMR) 的脚本小部件。
+2. 装了 Claude Code，并用 **Pro 或 Max 订阅账号** 登录（终端运行 `claude`，输入 `/login`）。
+   用 API Key 登录时没有订阅用量数据。
+3. Command Line Tools，用来编译 App。没有的话先运行 `xcode-select --install`，不需要完整的 Xcode。
 
 ## 安装
 
 ```bash
 git clone https://github.com/mixtbkig/claude-touchbar-usage.git
 cd claude-touchbar-usage
-bash install.sh
-```
-
-安装脚本会：
-
-1. 把脚本复制到 `~/.claude-touchbar/`。
-2. 在 `~/.claude/settings.json` 里把 Claude Code 的状态栏指向 `~/.claude-touchbar/statusline.sh`。
-   原文件会备份为 `settings.json.bak-touchbar`。如果你原来已经配置过状态栏，
-   原来的命令会被保留并照常显示，本工具只是在中间顺手把用量存下来。
-3. 打印 Touch Bar 小部件的配置。
-
-装好后，打开 Claude Code 随便发一句话，Claude Code 底部会出现用量，Touch Bar 也就有数据了。
-已经开着的 Claude Code 会话需要重开一次才会读到新配置。
-
-### 显示端：原生 App（推荐）
-
-```bash
 bash app/build.sh
 ```
 
-它会编译 `ClaudeUsageBar.app`、装到 `~/Applications`、启动，并设置开机自动启动。
+这一条命令会：
 
-- Touch Bar 右侧（Control Strip）会常驻一个 Claude 像素小人和 `23·18`：前一个是 5 小时用量，后一个是本周用量，颜色随用量变化（绿 / 黄 / 红）。
-- 点一下展开详情：两项百分比、重置时间、多久前更新，以及「退出」按钮。
-- 小人会眨眼；收到新数据时会走几步。
-- 每 5 分钟用 `claude -p "/usage"` 刷新一次（不花额度），点开详情时也会刷新。
-- 只读本地的用量文件，不联网、不碰登录和钥匙串。
-- 常驻 Control Strip 用到了 macOS 的私有接口（Pock、MTMR 也用同样的接口），系统大版本更新后有可能失效。
-- 不想开机自启：`bash app/build.sh --no-login`；卸载：`bash app/build.sh --uninstall`。
+1. 把辅助脚本装到 `~/.claude-touchbar/`。
+2. 在 `~/.claude/settings.json` 里把 Claude Code 的状态栏指向 `~/.claude-touchbar/statusline.sh`。
+   改之前会备份为 `settings.json.bak-touchbar`。如果你原来配过状态栏，原来的显示会保留，本工具只是顺手把用量存下来。
+3. 编译 `ClaudeUsageBar.app`，装到 `~/Applications`，启动，并设置开机自动启动。App 没有 Dock 图标。
 
-### 方案 A：BetterTouchTool
+装好后几秒内 Touch Bar 右侧就会出现小人。已经开着的 Claude Code 会话需要重开一次，才会用上新的状态栏配置。
 
-1. 打开 BetterTouchTool 设置，左上角选 **Touch Bar**，触发范围选 **All Apps**。
-2. 点 **+ Widget/Gesture**，选 **Shell Script / Task Widget**。
-3. 右侧配置：
-   - Launch Path：`/bin/bash`
-   - Parameters：`-c`
-   - Script：`~/.claude-touchbar/claude-usage-bar.sh short`
-   - Execute periodically every：`30` 秒
+更新到新版本：
 
-### 方案 B：MTMR
+```bash
+git pull && bash app/build.sh
+```
 
-1. 点菜单栏 MTMR 图标 → **Preferences**，会打开 `~/Library/Application Support/MTMR/items.json`。
-2. 把 `install.sh` 最后打印出来的那段 JSON 加进数组里（已经替换好了你的路径），模板在
-   [`touchbar/mtmr-item.json`](touchbar/mtmr-item.json)。
-3. 保存后 MTMR 会自动重载。
+可选参数：
 
-## 显示样式
-
-脚本第一个参数控制样式：
-
-| 参数 | 输出示例 | 说明 |
-|---|---|---|
-| `short`（默认） | `🟡 5h 24% · 周 71%` | 适合 Touch Bar |
-| `long` | `🟢 5h 24% ↻20:30  🟡 周 71% ↻周四 09:00` | 带重置时间，较宽 |
-| `5h` | `🟢 5h 24% ↻20:30` | 只看 5 小时窗口 |
-| `7d` | `🟡 7d 71% ↻周四 09:00` | 只看本周 |
-| `json` | `{"five_hour":{...},"seven_day":{...}}` | 给其他工具用 |
-| `doctor` | 检查状态栏是否接入、数据多久前更新 | 出问题时先跑这个 |
-
-也可以做两个小部件，一个 `5h`、一个 `7d`，分开显示。
+- `bash app/build.sh --no-login`：装好并启动，但不开机自启。
+- `bash app/build.sh --uninstall`：只卸载 App。
 
 ## 常见问题
 
-先跑自检：
+先跑自检，它会显示 App 是否在运行、Claude Code 登录的账号、状态栏是否接入、数据多久前更新、最近一次后台查询有没有出错：
 
 ```bash
 ~/.claude-touchbar/claude-usage-bar.sh doctor
@@ -110,19 +82,11 @@ bash app/build.sh
 
 | 现象 | 原因和处理 |
 |---|---|
-| Touch Bar 显示 `Claude ⏳ 用一次 Claude Code 后显示` | 还没收到数据。打开 Claude Code 发一句话；已开着的会话要重开。 |
-| 发了消息还是没数据 | 状态栏的用量只对 Pro / Max 订阅登录提供，用 API Key 登录时没有。也确认 `doctor` 显示“已接入”。 |
-| 数字很久不变 | 只有用 Claude Code 时才更新，这是正常的。`doctor` 会显示上次更新是几分钟前。 |
-| 想换回原来的状态栏 | 运行 `bash uninstall.sh`，会恢复原来的状态栏命令并删除本工具。 |
-
-## 开发和测试
-
-不需要 Mac 也能跑测试（用 Node 代替 osascript）：
-
-```bash
-node test/run.js     # 解析、格式化、settings.json 读写
-bash test/e2e.sh     # 安装、状态栏写入、Touch Bar 读取、卸载的完整流程
-```
+| Touch Bar 上没有小人 | 到「系统设置 → 键盘 → Touch Bar 设置」，确认打开了「显示控制条」；再确认 App 在运行（`doctor` 第一行），没在运行就 `open ~/Applications/ClaudeUsageBar.app`。 |
+| 显示 `--` | 还没拿到数据。确认终端里的 Claude Code 已登录（`claude auth status`），然后点一下小人触发一次查询。 |
+| 数字长时间不变 | 看 `doctor` 里的「最近一次后台查询失败」。最常见的是 Claude Code 登录失效，重新 `/login` 即可。 |
+| 账号不对 | 运行 `claude auth status` 看登录的邮箱。如果 `~/.claude/settings.json` 的 `env` 里有 `CLAUDE_CODE_OAUTH_TOKEN`（某些账号切换工具会写进去），它会覆盖 `/login` 的账号，删掉后重新登录。 |
+| 系统大版本更新后小人消失 | 常驻控制条用到了 macOS 的私有接口（Pock、MTMR 也用同样的接口），系统更新后可能失效，重新运行 `bash app/build.sh` 试试，不行就提 issue。 |
 
 ## 卸载
 
@@ -130,4 +94,44 @@ bash test/e2e.sh     # 安装、状态栏写入、Touch Bar 读取、卸载的�
 bash uninstall.sh
 ```
 
-然后删掉 Touch Bar 工具里的小部件。
+会退出并删除 App 和开机自启项，把 Claude Code 的状态栏恢复成原来的设置，并删除 `~/.claude-touchbar` 和缓存。
+
+## 其他用法（可选）
+
+`~/.claude-touchbar/claude-usage-bar.sh` 会把用量输出成一行文字，可以接到任何能运行脚本的地方，
+比如 BetterTouchTool / MTMR 的脚本小部件、SwiftBar 菜单栏、tmux 状态栏：
+
+| 参数 | 输出示例 |
+|---|---|
+| `short`（默认） | `🟡 5h 24% · 周 71%` |
+| `long` | `🟢 5h 24% ↻20:30  🟡 周 71% ↻周四 09:00` |
+| `5h` | `🟢 5h 24% ↻20:30` |
+| `7d` | `🟡 7d 71% ↻周四 09:00` |
+| `json` | `{"five_hour":{...},"seven_day":{...}}` |
+| `doctor` | 自检信息 |
+
+这条脚本只读本地文件，要让数据保持更新，App 需要在运行；不用 App 的话，也可以自己定时运行 `~/.claude-touchbar/refresh.sh`。
+
+- **BetterTouchTool**：Touch Bar → + Widget → Shell Script / Task Widget，Launch Path `/bin/bash`，Parameters `-c`，
+  Script `~/.claude-touchbar/claude-usage-bar.sh short`，每 30 秒执行。
+- **MTMR**：把 [`touchbar/mtmr-item.json`](touchbar/mtmr-item.json) 里的 `__SCRIPT__` 换成 `~/.claude-touchbar/claude-usage-bar.sh` 的完整路径，加进 `items.json`。
+
+## 文件说明
+
+| 文件 | 作用 |
+|---|---|
+| `app/main.swift`、`app/build.sh` | 原生 Touch Bar App 及其编译安装脚本 |
+| `refresh.sh` | 运行 `claude -p "/usage"`，解析后写入用量文件（App 每 5 分钟调用） |
+| `statusline.sh` | Claude Code 状态栏命令，每次回复后写入用量文件 |
+| `claude-usage-bar.sh` | 把用量文件输出成一行文字，含 `doctor` 自检 |
+| `lib/usage.js` | 解析和格式化（用 macOS 自带的 `osascript -l JavaScript` 运行） |
+| `install.sh`、`uninstall.sh` | 安装 / 卸载辅助脚本和状态栏配置 |
+
+## 开发和测试
+
+不需要 Mac 也能跑测试（用 Node 代替 osascript）：
+
+```bash
+node test/run.js     # 解析、格式化、settings.json 读写
+bash test/e2e.sh     # 安装、状态栏写入、后台查询、卸载的完整流程
+```

@@ -24,6 +24,11 @@ if [ "$STYLE" = doctor ]; then
   CMD="$(js getstatus "$(cat "$SETTINGS" 2>/dev/null)")"
   echo "Claude Code 状态栏配置: ${CMD:-未配置}"
   case "$CMD" in *statusline.sh*) echo "  -> 已接入" ;; *) echo "  -> 未接入，请重新运行 bash install.sh" ;; esac
+  echo "Touch Bar App: $(pgrep -x ClaudeUsageBar >/dev/null && echo 运行中 || echo 未运行（bash app/build.sh 安装或 open ~/Applications/ClaudeUsageBar.app 启动）)"
+  echo "Claude Code 登录: $(command -v claude >/dev/null && (claude auth status 2>/dev/null | grep -o '"email": *"[^"]*"' | head -1) || echo 未找到 claude 命令)"
+  if [ -s "$CACHE_DIR/refresh_error" ]; then
+    echo "最近一次后台查询失败: $(head -c 200 "$CACHE_DIR/refresh_error")"
+  fi
   if [ -s "$CACHE" ]; then
     AGE=$(( $(date +%s) - $(stat -f %m "$CACHE") ))
     echo "用量文件: $CACHE（$(( AGE / 60 )) 分钟前更新）"
@@ -37,5 +42,5 @@ fi
 if [ -s "$CACHE" ]; then
   js format "$(cat "$CACHE")" "$STYLE" "$(now_ms)"
 else
-  echo "Claude ⏳ 用一次 Claude Code 后显示"
+  echo "Claude ⏳ 等待数据"
 fi
