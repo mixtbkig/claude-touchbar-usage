@@ -5,9 +5,10 @@
 //
 // Data: ~/Library/Caches/claude-usage-bar/usage.json, written by
 //  - statusline.sh, from Claude Code's status line after every reply, and
-//  - refresh.sh, which this app runs every 5 minutes: it asks the official
-//    Claude Code CLI (`claude -p "/usage"`, no model call, no cost) so the numbers
-//    stay current while you only use the desktop app or the web.
+//  - refresh.sh, which this app runs only while Claude is working (every 3 min,
+//    plus once when it stops): it asks the official Claude Code CLI
+//    (`claude -p "/usage"`, no model call, no cost), so the numbers stay current
+//    while you only use the desktop app or the web. When idle, nothing is queried.
 // The app never touches tokens or the Keychain itself.
 //
 // Showing an item in the Control Strip needs two private macOS calls (the same
@@ -76,41 +77,188 @@ func resetText(_ d: Date?) -> String {
 
 // MARK: - Pixel mascot
 
-/// Claude's little pixel creature, drawn from a pixel grid.
-/// "#" body, "o" eye (dark, or body colour when blinking), "l"/"L" legs (two walk frames).
+enum Mood { case working, celebrate, idle, lazy, sleep }
+
+/// Claude's little pixel creature, drawn on a small pixel canvas with a few moods:
+///  working   -> hops, and spins now and then (sweats when usage >= 90%)
+///  celebrate -> jumps under confetti (a task finished, or a window reset)
+///  idle      -> stands, blinks, looks around
+///  lazy      -> sits down, eyes drift, yawns     (idle > 2 min)
+///  sleep     -> sits, eyes closed, floating Zzz   (idle > 10 min)
 enum Mascot {
-    static let grid = [
+    static let W = 22, H = 8
+    /// Body rows; "o" are the eyes.
+    static let base: [[Character]] = [
         "..############..",
         "..##o######o##..",
         "################",
         "..############..",
-        "..LlLl....lLlL..",
+    ].map { Array($0) }
+    static let legsA = [3, 5, 10, 12], legsB = [2, 4, 11, 13]
+
+    static let palette: [NSColor] = [
+        .clear,
+        NSColor(calibratedRed: 0.851, green: 0.467, blue: 0.341, alpha: 1), // 1 body #D97757
+        NSColor(calibratedWhite: 0.08, alpha: 1),                            // 2 eye
+        NSColor(calibratedWhite: 0.85, alpha: 1),                            // 3 Zzz
+        NSColor(calibratedRed: 1.00, green: 0.80, blue: 0.25, alpha: 1),     // 4..8 confetti
+        NSColor(calibratedRed: 0.40, green: 0.80, blue: 1.00, alpha: 1),
+        NSColor(calibratedRed: 1.00, green: 0.45, blue: 0.65, alpha: 1),
+        NSColor(calibratedRed: 0.50, green: 0.90, blue: 0.50, alpha: 1),
+        NSColor(calibratedRed: 0.80, green: 0.60, blue: 1.00, alpha: 1),
+        NSColor(calibratedRed: 0.45, green: 0.70, blue: 1.00, alpha: 1),     // 9 sweat
+        NSColor(calibratedWhite: 0.08, alpha: 1),                            // 10 closed eye (thin line)
     ]
-    static let body = NSColor(calibratedRed: 0.851, green: 0.467, blue: 0.341, alpha: 1) // #D97757
-    static let eye = NSColor(calibratedWhite: 0.08, alpha: 1)
+
+    enum Eyes { case open, closed, left, right, hidden }
+
+    /// One animation frame as palette indices, H rows x W columns. `t` counts 0.25 s ticks.
+    static func frame(mood: Mood, t: Int, worst: Int) -> [[UInt8]] {
+        var g = Array(repeating: Array(repeating: UInt8(0), count: W), count: H)
+        func put(_ x: Int, _ y: Int, _ v: UInt8) {
+            if x >= 0 && x < W && y >= 0 && y < H { g[y][x] = v }
+        }
+        let x0 = 3
+        /// Draw the body at row y0, squeezed horizontally by `scale` (for spinning).
+        func body(_ y0: Int, scale: Double = 1, eyes: Eyes, legs: [Int]?) {
+            for tc in 0..<16 {
+                let sc = Int(((Double(tc) - 7.5) / max(scale, 0.05) + 7.5).rounded())
+                guard sc >= 0 && sc < 16 else { continue }
+                for r in 0..<4 {
+                    let ch = base[r][sc]
+                    if ch == "#" { put(x0 + tc, y0 + r, 1) }
+                    if ch == "o" {
+                        put(x0 + tc, y0 + r, eyes == .open ? 2 : 1)
+                    }
+                }
+                if let legs = legs, legs.contains(sc) { put(x0 + tc, y0 + 4, 1) }
+            }
+            // Closed eyes: a short dark line.
+            if eyes == .closed && scale >= 1 {
+                for x in [4, 5, 10, 11] { put(x0 + x, y0 + 1, 10) }
+            }
+            // Looking sideways: the eye moves one pixel.
+            if eyes == .left || eyes == .right {
+                let d = eyes == .left ? -1 : 1
+                put(x0 + 4 + d, y0 + 1, 2)
+                put(x0 + 11 + d, y0 + 1, 2)
+            }
+        }
+
+        switch mood {
+        case .working:
+            let phase = t % 32
+            if phase < 24 {
+                // Hop: up two rows and back, legs tucked in the air.
+                let hop = [0, 1, 2, 1][phase % 4]
+                body(2 - hop, eyes: phase % 12 == 0 ? .closed : .open, legs: hop == 0 ? legsA : legsB)
+            } else {
+                // Spin: squeeze to the side, show the back, come round again.
+                let scales = [0.6, 0.2, 0.6, 1.0, 0.6, 0.2, 0.6, 1.0]
+                let i = phase - 24
+                body(2, scale: scales[i], eyes: (i == 3 || i == 1 || i == 5) ? .hidden : .open,
+                     legs: (i % 2 == 0) ? legsA : legsB)
+            }
+            if worst >= 90 { put(x0 + 15, 1 + (t / 2) % 3, 9) } // sweat drop
+        case .celebrate:
+            for i in 0..<12 {  // confetti behind the mascot
+                let x = (i * 7 + 2 + (t / 3) * (i % 2 == 0 ? 1 : -1) + W * 4) % W
+                let y = (t + i * 3) % (H + 3) - 2
+                put(x, y, UInt8(4 + i % 5))
+            }
+            let hop = [0, 1, 2, 1][t % 4]
+            body(2 - hop, eyes: .open, legs: hop == 0 ? legsA : legsB)
+        case .idle:
+            let look = (t / 16) % 6
+            let eyes: Eyes = t % 14 == 0 ? .closed : look == 2 ? .left : look == 4 ? .right : .open
+            body(2, eyes: eyes, legs: legsA)
+        case .lazy:
+            let eyes: Eyes = (t % 48) < 5 ? .closed : ((t / 20) % 2 == 0 ? .left : .right)
+            body(3, eyes: eyes, legs: nil)
+        case .sleep:
+            body(3, eyes: .closed, legs: nil)
+            let n = (t / 4) % 4  // 0..3 z's, rising
+            for k in 0..<min(n, 3) {  // little "z"s drifting up, two pixels wide
+                put(x0 + 14 + 2 * k, 2 - k, 3)
+                put(x0 + 15 + 2 * k, 2 - k, 3)
+            }
+        }
+        return g
+    }
 
     /// pixelW x pixelH points per pixel (terminal quadrant pixels are taller than wide).
-    static func image(pixelW: CGFloat, pixelH: CGFloat, blink: Bool, step: Int) -> NSImage {
-        let rows = grid.count, cols = grid[0].count
-        let size = NSSize(width: CGFloat(cols) * pixelW, height: CGFloat(rows) * pixelH)
+    static func image(_ g: [[UInt8]], pixelW: CGFloat, pixelH: CGFloat) -> NSImage {
+        let size = NSSize(width: CGFloat(W) * pixelW, height: CGFloat(H) * pixelH)
         return NSImage(size: size, flipped: true) { _ in
-            for (r, line) in grid.enumerated() {
-                for (c, ch) in line.enumerated() {
-                    let color: NSColor?
-                    switch ch {
-                    case "#": color = body
-                    case "o": color = blink ? body : eye
-                    case "l": color = step % 2 == 0 ? body : nil
-                    case "L": color = step % 2 == 1 ? body : nil
-                    default: color = nil
+            for (r, row) in g.enumerated() {
+                for (c, v) in row.enumerated() where v != 0 {
+                    let x = CGFloat(c) * pixelW, y = CGFloat(r) * pixelH
+                    if v == 10 {
+                        // Closed eye: body colour with a thin dark line near the bottom.
+                        palette[1].setFill()
+                        NSRect(x: x, y: y, width: pixelW, height: pixelH).fill()
+                        palette[10].setFill()
+                        NSRect(x: x, y: y + pixelH * 0.55, width: pixelW, height: max(1, pixelH * 0.3)).fill()
+                    } else {
+                        palette[Int(v)].setFill()
+                        NSRect(x: x, y: y, width: pixelW, height: pixelH).fill()
                     }
-                    guard let fill = color else { continue }
-                    fill.setFill()
-                    NSRect(x: CGFloat(c) * pixelW, y: CGFloat(r) * pixelH, width: pixelW, height: pixelH).fill()
                 }
             }
             return true
         }
+    }
+}
+
+// MARK: - Is Claude working?
+
+/// Claude counts as "working" when the Claude desktop app or Claude Code is
+/// using CPU, or a Claude Code session transcript was just written.
+enum Activity {
+    static let projects = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".claude/projects")
+
+    static func isBusy() -> Bool { claudeCPU() >= 15 || transcriptTouched(within: 15) }
+
+    /// Summed %CPU of the Claude desktop app and `claude` CLI processes
+    /// (ignoring our own `claude -p /usage` checks).
+    static func claudeCPU() -> Double {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/ps")
+        p.arguments = ["-A", "-o", "%cpu=,args="]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return 0 }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        var total = 0.0
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard let sp = trimmed.firstIndex(of: " "), let cpu = Double(trimmed[..<sp]) else { continue }
+            let args = trimmed[sp...].trimmingCharacters(in: .whitespaces)
+            if args.contains("/usage") { continue }
+            let exe = args.split(separator: " ").first.map(String.init) ?? ""
+            if args.contains("/Claude.app/Contents/") || exe == "claude" || exe.hasSuffix("/claude") {
+                total += cpu
+            }
+        }
+        return total
+    }
+
+    static func transcriptTouched(within seconds: TimeInterval) -> Bool {
+        let fm = FileManager.default
+        guard let projectDirs = try? fm.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil) else { return false }
+        let cutoff = Date().addingTimeInterval(-seconds)
+        for dir in projectDirs {
+            guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { continue }
+            for f in files where f.pathExtension == "jsonl" {
+                if let m = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, m > cutoff {
+                    return true
+                }
+            }
+        }
+        return false
     }
 }
 
@@ -196,8 +344,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     static let refreshScript = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude-touchbar/refresh.sh").path
     var tick = 0
-    var walkUntil = Date.distantPast
     var lastUpdated: Date?
+    // Activity: refresh only while Claude is working, plus once when it stops.
+    var lastActive = Date.distantPast
+    var working = false
+    var idleSince = Date()
+    var celebrateUntil = Date.distantPast
+    var checkingActivity = false
+    static let workRefreshInterval: TimeInterval = 180
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         trayButton.target = self
@@ -215,15 +369,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         render()
         ControlStrip.add(trayItem)
 
-        refreshFromCLI()
-        // Ask Claude Code every 5 min; re-read the file every 10 s; animate at 2 fps.
-        Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshFromCLI() }
+        refreshFromCLI()   // once at start
+        // Check whether Claude is working every 5 s; re-read the file every 10 s; animate at 4 fps.
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkActivity() }
         }
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }
         }
-        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self = self else { return }
                 self.tick += 1
@@ -232,14 +386,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         }
     }
 
+    func checkActivity() {
+        guard !checkingActivity else { return }
+        checkingActivity = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let busy = Activity.isBusy()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.applyActivity(busy) }
+            }
+        }
+    }
+
+    func applyActivity(_ busy: Bool) {
+        checkingActivity = false
+        let now = Date()
+        if busy { lastActive = now }
+        let nowWorking = now.timeIntervalSince(lastActive) < 20
+        if nowWorking {
+            // While Claude works: ask for usage every 3 minutes.
+            if now.timeIntervalSince(lastRefresh) > Self.workRefreshInterval { refreshFromCLI() }
+        } else if working {
+            // Claude just finished: one last check, and a little celebration.
+            refreshFromCLI()
+            celebrateUntil = now.addingTimeInterval(3)
+            idleSince = now
+        }
+        working = nowWorking
+    }
+
+    var mood: Mood {
+        let now = Date()
+        if now < celebrateUntil { return .celebrate }
+        if working { return .working }
+        let idle = now.timeIntervalSince(idleSince)
+        if idle < 120 { return .idle }
+        if idle < 600 { return .lazy }
+        return .sleep
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         ControlStrip.remove(trayItem)
     }
 
     func reload() {
+        let old = usage
         usage = Usage.load()
         if let u = usage?.updatedAt, u != lastUpdated {
-            if lastUpdated != nil { walkUntil = Date().addingTimeInterval(4) } // happy walk on new data
+            // A window that reset (usage went down) is worth some confetti.
+            if let o = old, let n = usage,
+               (n.fiveHour.percent ?? 0) < (o.fiveHour.percent ?? 0) || (n.sevenDay.percent ?? 0) < (o.sevenDay.percent ?? 0) {
+                celebrateUntil = Date().addingTimeInterval(3)
+            }
             lastUpdated = u
         }
     }
@@ -267,10 +464,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     }
 
     func render() {
-        let blink = tick % 10 == 0
-        let step = Date() < walkUntil ? tick : 0
-        trayButton.image = Mascot.image(pixelW: 1.75, pixelH: 3.5, blink: blink, step: step)
-        bigMascot.image = Mascot.image(pixelW: 2.5, pixelH: 5, blink: blink, step: step)
+        let frame = Mascot.frame(mood: mood, t: tick, worst: usage?.worst ?? 0)
+        trayButton.image = Mascot.image(frame, pixelW: 1.5, pixelH: 3)
+        bigMascot.image = Mascot.image(frame, pixelW: 2.5, pixelH: 3.6)
 
         let title = NSMutableAttributedString()
         let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
@@ -300,7 +496,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         sevenLabel.attributedStringValue = line("本周", usage?.sevenDay)
         if let d = usage?.updatedAt {
             let mins = Int(-d.timeIntervalSinceNow / 60)
-            updatedLabel.stringValue = mins < 1 ? "刚刚更新" : mins < 60 ? "\(mins) 分钟前更新" : "\(mins / 60) 小时前更新"
+            let ago = mins < 1 ? "刚刚更新" : mins < 60 ? "\(mins) 分钟前更新" : "\(mins / 60) 小时前更新"
+            let state: String
+            switch mood {
+            case .working: state = "Claude 干活中 · "
+            case .celebrate: state = "完成！· "
+            case .idle: state = ""
+            case .lazy: state = "摸鱼中 · "
+            case .sleep: state = "睡着了 · "
+            }
+            updatedLabel.stringValue = state + ago
         } else {
             updatedLabel.stringValue = "等待数据，点小人可刷新"
         }

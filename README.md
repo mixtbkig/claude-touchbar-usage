@@ -18,20 +18,42 @@
 （以上为示意图，实际以你的 Touch Bar 为准。）
 
 - **颜色**：数字按用量变色，🟢 低于 70%，🟡 70% 到 89%，🔴 90% 及以上。
-- **小人**：每隔几秒眨一次眼；收到新数据时会走几步。
 - **重置**：某个窗口的重置时间一过，那一项自动显示为 0%。
+
+### 小人的心情
+
+小人会跟着 Claude 的状态变化：
+
+![小人的几种动画](docs/mascot-moods.gif)
+
+| 状态 | 动画 |
+|---|---|
+| Claude 在干活 | 蹦跳，时不时转个圈；用量到 90% 以上会冒汗 |
+| 刚干完活 / 额度重置 | 原地跳 + 撒花，约 3 秒 |
+| 闲置 | 眨眼、东张西望 |
+| 闲置 2 分钟以上 | 坐下摸鱼，眼睛乱瞟，偶尔打哈欠 |
+| 闲置 10 分钟以上 | 睡觉，头上冒 Zzz |
+
+展开详情时，右边也会写当前状态（干活中 / 摸鱼中 / 睡着了）。
 
 ## 数据从哪来、多久更新
 
-数据都来自官方 Claude Code（终端里的 `claude`），有两条路，写进同一个本地文件
-`~/Library/Caches/claude-usage-bar/usage.json`，App 每 10 秒读一次：
+数据都来自官方 Claude Code（终端里的 `claude`），写进同一个本地文件
+`~/Library/Caches/claude-usage-bar/usage.json`，App 每 10 秒读一次。
 
-| 来源 | 什么时候更新 | 说明 |
-|---|---|---|
-| 后台查询 `claude -p "/usage"` | App 每 5 分钟查一次，点开详情时也会查 | 和 Claude Code 里 `/usage` 是同一份数据，查的是整个账号的额度，所以**只用桌面客户端或网页时也会更新**。不调用模型，不花额度。 |
-| Claude Code 状态栏（[status line](https://code.claude.com/docs/en/statusline)） | 在 Claude Code 里每次收到回复后 | Claude Code 把用量交给状态栏脚本，几秒内反映到 Touch Bar。 |
+**只在 Claude 干活时才去查。** App 每 5 秒看一眼 Claude 是否在工作：
+Claude 桌面客户端或 Claude Code 正在占用 CPU（说明在生成回复），或者 Claude Code 刚写过会话记录。
 
-所以：在 Claude Code 里聊天时几乎实时；只用客户端或网页时，最多延迟 5 分钟。
+| 情况 | 做什么 |
+|---|---|
+| Claude 在干活 | 每 3 分钟查一次 `claude -p "/usage"` |
+| 刚干完活（停下 20 秒后） | 再查一次，拿到这轮的最终用量 |
+| 闲置 | 不查，显示上次的数据 |
+| 点开详情 | 立刻查一次 |
+| 在 Claude Code 里收到回复 | 状态栏（[status line](https://code.claude.com/docs/en/statusline)）直接写入，几秒内更新 |
+
+`claude -p "/usage"` 和 Claude Code 里的 `/usage` 是同一份数据，查的是整个账号的额度，
+所以**只用桌面客户端或网页时也会更新**。它不调用模型，不花额度，每次约 3 到 7 秒。
 
 **合规与安全**：本工具不读取、不保存任何登录令牌，不碰钥匙串，也不自己请求 Anthropic 的接口，
 只使用官方 Claude Code 自己给出的数据（[官方规定](https://code.claude.com/docs/en/legal-and-compliance)：订阅账号的令牌不能拿到其他工具里使用）。
@@ -84,7 +106,7 @@ git pull && bash app/build.sh
 |---|---|
 | Touch Bar 上没有小人 | 到「系统设置 → 键盘 → Touch Bar 设置」，确认打开了「显示控制条」；再确认 App 在运行（`doctor` 第一行），没在运行就 `open ~/Applications/ClaudeUsageBar.app`。 |
 | 显示 `--` | 还没拿到数据。确认终端里的 Claude Code 已登录（`claude auth status`），然后点一下小人触发一次查询。 |
-| 数字长时间不变 | 看 `doctor` 里的「最近一次后台查询失败」。最常见的是 Claude Code 登录失效，重新 `/login` 即可。 |
+| 数字长时间不变 | 闲置时不查询，这是正常的，干活时才会更新。如果干活时也不变，看 `doctor` 里的「最近一次后台查询失败」，最常见的是 Claude Code 登录失效，重新 `/login` 即可。 |
 | 账号不对 | 运行 `claude auth status` 看登录的邮箱。如果 `~/.claude/settings.json` 的 `env` 里有 `CLAUDE_CODE_OAUTH_TOKEN`（某些账号切换工具会写进去），它会覆盖 `/login` 的账号，删掉后重新登录。 |
 | 系统大版本更新后小人消失 | 常驻控制条用到了 macOS 的私有接口（Pock、MTMR 也用同样的接口），系统更新后可能失效，重新运行 `bash app/build.sh` 试试，不行就提 issue。 |
 
@@ -121,7 +143,7 @@ bash uninstall.sh
 | 文件 | 作用 |
 |---|---|
 | `app/main.swift`、`app/build.sh` | 原生 Touch Bar App 及其编译安装脚本 |
-| `refresh.sh` | 运行 `claude -p "/usage"`，解析后写入用量文件（App 每 5 分钟调用） |
+| `refresh.sh` | 运行 `claude -p "/usage"`，解析后写入用量文件（App 在 Claude 干活时调用） |
 | `statusline.sh` | Claude Code 状态栏命令，每次回复后写入用量文件 |
 | `claude-usage-bar.sh` | 把用量文件输出成一行文字，含 `doctor` 自检 |
 | `lib/usage.js` | 解析和格式化（用 macOS 自带的 `osascript -l JavaScript` 运行） |
