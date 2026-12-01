@@ -41,8 +41,11 @@
 数据都来自官方 Claude Code（终端里的 `claude`），写进同一个本地文件
 `~/Library/Caches/claude-usage-bar/usage.json`，App 每 10 秒读一次。
 
-**只在 Claude 干活时才去查。** App 每 5 秒看一眼 Claude 是否在工作：
-Claude 桌面客户端或 Claude Code 正在占用 CPU（说明在生成回复），或者 Claude Code 刚写过会话记录。
+**只在 Claude 干活时才去查。** App 每 5 秒看一眼 Claude 是否在工作，满足任一条就算：
+
+- Claude Code（终端里的 `claude`）正在占用 CPU，或刚写过会话记录；
+- Claude 桌面客户端的 CPU **明显高于它平时的水平**（比平时高出 12% 以上，且连续出现）。
+  客户端空闲时窗口里的动画也会占一点 CPU，所以 App 会记住最近 30 分钟客户端的「平时水平」来对比，而不是用一个固定的门槛。
 
 | 情况 | 做什么 |
 |---|---|
@@ -108,6 +111,7 @@ git pull && bash app/build.sh
 | 显示 `--` | 还没拿到数据。确认终端里的 Claude Code 已登录（`claude auth status`），然后点一下小人触发一次查询。 |
 | 数字长时间不变 | 闲置时不查询，这是正常的，干活时才会更新。如果干活时也不变，看 `doctor` 里的「最近一次后台查询失败」，最常见的是 Claude Code 登录失效，重新 `/login` 即可。 |
 | 账号不对 | 运行 `claude auth status` 看登录的邮箱。如果 `~/.claude/settings.json` 的 `env` 里有 `CLAUDE_CODE_OAUTH_TOKEN`（某些账号切换工具会写进去），它会覆盖 `/login` 的账号，删掉后重新登录。 |
+| Claude 没在干活，小人却一直蹦跳 | 说明客户端的 CPU 被误判了。看 `~/Library/Caches/claude-usage-bar/activity.log`，每 5 秒一行：`gui` 是客户端 CPU，`base` 是它的平时水平，`busy=1` 表示判成在干活。把这几行贴到 issue 里，方便调整门槛。刚启动 App 的头几分钟还在学习平时水平，偶尔误判属正常。 |
 | 系统大版本更新后小人消失 | 常驻控制条用到了 macOS 的私有接口（Pock、MTMR 也用同样的接口），系统更新后可能失效，重新运行 `bash app/build.sh` 试试，不行就提 issue。 |
 
 ## 卸载

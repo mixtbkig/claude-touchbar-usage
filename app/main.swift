@@ -212,38 +212,67 @@ enum Mascot {
 
 // MARK: - Is Claude working?
 
-/// Claude counts as "working" when the Claude desktop app or Claude Code is
-/// using CPU, or a Claude Code session transcript was just written.
+/// Claude counts as "working" when Claude Code (the `claude` CLI) is using CPU,
+/// a Claude Code transcript was just written, or the Claude desktop app uses
+/// clearly more CPU than it usually does. The desktop app burns a few percent
+/// even when idle (window animations, spinners), so a fixed threshold misfires:
+/// we compare against its own recent low level instead.
+struct ActivitySample {
+    var gui = 0.0        // Claude.app and its helpers
+    var cli = 0.0        // claude CLI processes
+    var transcript = false
+}
+
 enum Activity {
     static let projects = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/projects")
 
-    static func isBusy() -> Bool { claudeCPU() >= 15 || transcriptTouched(within: 15) }
+    static func sample() -> ActivitySample {
+        var s = cpu()
+        s.transcript = transcriptTouched(within: 15)
+        return s
+    }
 
-    /// Summed %CPU of the Claude desktop app and `claude` CLI processes
+    /// %CPU of the Claude desktop app and of `claude` CLI processes
     /// (ignoring our own `claude -p /usage` checks).
-    static func claudeCPU() -> Double {
+    static func cpu() -> ActivitySample {
+        var s = ActivitySample()
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/ps")
         p.arguments = ["-A", "-o", "%cpu=,args="]
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return 0 }
+        do { try p.run() } catch { return s }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        var total = 0.0
         for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard let sp = trimmed.firstIndex(of: " "), let cpu = Double(trimmed[..<sp]) else { continue }
             let args = trimmed[sp...].trimmingCharacters(in: .whitespaces)
             if args.contains("/usage") { continue }
             let exe = args.split(separator: " ").first.map(String.init) ?? ""
-            if args.contains("/Claude.app/Contents/") || exe == "claude" || exe.hasSuffix("/claude") {
-                total += cpu
-            }
+            if args.contains("/Claude.app/Contents/") { s.gui += cpu }
+            else if exe == "claude" || exe.hasSuffix("/claude") { s.cli += cpu }
         }
-        return total
+        return s
+    }
+
+    /// Decides "busy" from the newest sample plus the recent history of the
+    /// desktop app's CPU (oldest first, newest last).
+    static func isBusy(_ s: ActivitySample, guiHistory: [Double]) -> Bool {
+        if s.transcript || s.cli >= 5 { return true }
+        let base = baseline(guiHistory)
+        let recent = guiHistory.suffix(3)
+        // Two of the last three samples clearly above the usual level.
+        return recent.filter { $0 - base >= 12 }.count >= 2
+    }
+
+    /// The desktop app's usual idle level: the 20th percentile of the history.
+    static func baseline(_ h: [Double]) -> Double {
+        guard !h.isEmpty else { return 0 }
+        let sorted = h.sorted()
+        return sorted[Int(Double(sorted.count - 1) * 0.2)]
     }
 
     static func transcriptTouched(within seconds: TimeInterval) -> Bool {
@@ -351,6 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
     var idleSince = Date()
     var celebrateUntil = Date.distantPast
     var checkingActivity = false
+    var guiHistory: [Double] = []
     static let workRefreshInterval: TimeInterval = 180
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -390,16 +420,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
         guard !checkingActivity else { return }
         checkingActivity = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let busy = Activity.isBusy()
+            let sample = Activity.sample()
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.applyActivity(busy) }
+                MainActor.assumeIsolated { self?.applyActivity(sample) }
             }
         }
     }
 
-    func applyActivity(_ busy: Bool) {
+    func applyActivity(_ sample: ActivitySample) {
         checkingActivity = false
         let now = Date()
+        guiHistory.append(sample.gui)
+        if guiHistory.count > 360 { guiHistory.removeFirst(guiHistory.count - 360) }   // 30 minutes
+        let busy = Activity.isBusy(sample, guiHistory: guiHistory)
+        logActivity(sample, busy: busy)
         if busy { lastActive = now }
         let nowWorking = now.timeIntervalSince(lastActive) < 20
         if nowWorking {
@@ -412,6 +446,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate {
             idleSince = now
         }
         working = nowWorking
+    }
+
+    /// Keeps a small log of activity samples, handy for tuning the thresholds:
+    /// ~/Library/Caches/claude-usage-bar/activity.log
+    func logActivity(_ s: ActivitySample, busy: Bool) {
+        let url = Usage.fileURL.deletingLastPathComponent().appendingPathComponent("activity.log")
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        let line = String(format: "%@ gui=%.1f base=%.1f cli=%.1f transcript=%d busy=%d\n",
+                          f.string(from: Date()), s.gui, Activity.baseline(guiHistory), s.cli,
+                          s.transcript ? 1 : 0, busy ? 1 : 0)
+        if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 200_000 {
+            try? FileManager.default.removeItem(at: url)
+        }
+        if let h = try? FileHandle(forWritingTo: url) {
+            h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+        } else {
+            try? line.write(to: url, atomically: false, encoding: .utf8)
+        }
     }
 
     var mood: Mood {
